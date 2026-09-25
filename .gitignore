@@ -9,9 +9,14 @@ build
 .env.local
 .env.*.local
 
+# scratch scripts and generated test output
+server/tests/temp/
+
 # data
 server/data/*.db
 server/data/*.db-journal
+server/data/*.db-wal
+server/data/*.db-shm
 server/data/uploads/
 server/data/exports/
 

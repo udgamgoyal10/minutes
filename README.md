@@ -67,6 +67,40 @@ docker compose up -d --build
 
 Exposes the app via Cloudflare Tunnel when `CLOUDFLARE_TUNNEL_TOKEN` is set.
 
+## Export formatting rules
+
+`server/src/services/docx-render.ts` writes every generated paragraph with **direct**
+formatting and injects its own bullet numbering definition into the template. Nothing
+is inherited from the template's styles, because those differ per template and made the
+output non-deterministic — `jkp/meeting-1.docx` defines `Heading1` as *italic* and
+`rgs/*.docx` defines it as blue 14pt, and `numId 1` is a bullet list in one template but
+a **decimal** list in the other.
+
+| Rule | Value |
+| --- | --- |
+| Line spacing (everything) | 1.15 (`w:line="276"`) |
+| Line spacing (signing authorities — names under *Trustees Present*, *Members Present*, …) | 1.5 (`w:line="360"`) |
+| Space **before** every heading / sub-heading | 12 pt (`240`) — Word's "Add Space Before Paragraph" |
+| Space **after** every heading / sub-heading | 0 |
+| Space **before** the first block below a heading | 0 |
+| Space before / after every subsequent paragraph | 12 pt / 10 pt (`240` / `200`) — Word's Add Space Before/After |
+| Headings and sub-headings | bold + underlined, explicitly **not** italic and not coloured |
+| Bullet marker indent | 0.5" (`720`) |
+| Bullet text indent | 1.0" (`1440`), hanging `720`; +0.5" per nesting level |
+| Sub-bullet nesting | driven by source indentation (2 spaces, 4 spaces or a tab all work) |
+| Trust-deed / MoA clauses under *Objectives of the Trust* | italic |
+| Resolutions (`RESOLVED THAT`, `RESOLVED FURTHER THAT`) | bold, never italic |
+
+A name list and a bullet list each count as **one** spacing block: the space before goes
+on the first line and the space after on the last, so the items inside stay tight.
+
+Stray pseudo-markup the models sometimes emit (`</n>`, `<br>`, `</p>`, …) is stripped by
+`sanitizeMarkdown` before parsing, and only tokens that start with a letter or digit are
+treated as unfilled `<placeholder>`s worth colouring red.
+
+Run `bun test` in `server/` after touching the renderer — `server/tests/docx-render.test.ts`
+asserts each rule against the real templates.
+
 ## Adding a new meeting template
 
 1. Drop the new `.docx` into `server/templates/<org-slug>/<meeting-slug>.docx`
