@@ -213,20 +213,36 @@ describe("headings", () => {
 });
 
 describe("bullets", () => {
-  test("marker at 0.5\", text at 1\", each level a further 0.5\"", async () => {
+  // Markers sit at 0.5", 1.0", 1.5"; the text follows 0.125" behind each one.
+  test("marker at 0.5\", text 0.125\" after it, each level a further 0.5\"", async () => {
     const { xml } = await renderBody(JKP_TEMPLATE, [
       section({
         title: "Activities",
         content_md: "- Top level item\n  - Nested item\n    - Deeply nested item\n- Back to top",
       }),
     ]);
-    expect(indent(findParagraph(xml, "Top level item"))).toEqual({ left: "1440", hanging: "720" });
-    expect(indent(findParagraph(xml, "Nested item"))).toEqual({ left: "2160", hanging: "720" });
+    expect(indent(findParagraph(xml, "Top level item"))).toEqual({ left: "900", hanging: "180" });
+    expect(indent(findParagraph(xml, "Nested item"))).toEqual({ left: "1620", hanging: "180" });
     expect(indent(findParagraph(xml, "Deeply nested item"))).toEqual({
-      left: "2880",
-      hanging: "720",
+      left: "2340",
+      hanging: "180",
     });
-    expect(indent(findParagraph(xml, "Back to top"))).toEqual({ left: "1440", hanging: "720" });
+    expect(indent(findParagraph(xml, "Back to top"))).toEqual({ left: "900", hanging: "180" });
+  });
+
+  test("the numbering definition matches the paragraph indents", async () => {
+    const { xml, numbering } = await renderBody(JKP_TEMPLATE, [
+      section({ title: "Activities", content_md: "- One\n  - Two" }),
+    ]);
+    const { numId } = listLevel(findParagraph(xml, "One"));
+    const abstractId = new RegExp(
+      `<w:num w:numId="${numId}"><w:abstractNumId w:val="(\\d+)"/></w:num>`,
+    ).exec(numbering)![1];
+    const abstract = new RegExp(
+      `<w:abstractNum w:abstractNumId="${abstractId}">[\\s\\S]*?</w:abstractNum>`,
+    ).exec(numbering)![0];
+    expect(abstract).toContain('<w:ind w:left="900" w:hanging="180"/>');
+    expect(abstract).toContain('<w:ind w:left="1620" w:hanging="180"/>');
   });
 
   test("sub-bullets get their own list level", async () => {

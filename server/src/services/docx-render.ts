@@ -47,9 +47,11 @@ export const SPACE_BEFORE = "240";
 export const SPACE_AFTER = "200";
 export const NO_SPACE = "0";
 
-// Bullets: marker at 0.5", text at 1.0", each nesting level a further 0.5".
-const BULLET_TEXT_INDENT = 1440;
-const BULLET_HANGING = 720;
+// Bullets: marker at 0.5", text 0.125" after it, each nesting level a further
+// 0.5" (so markers sit at 0.5", 1.0", 1.5" …).
+const BULLET_MARKER_INDENT = 720;
+const BULLET_HANGING = 180;
+const BULLET_TEXT_INDENT = BULLET_MARKER_INDENT + BULLET_HANGING;
 const BULLET_LEVEL_STEP = 720;
 const MAX_BULLET_LEVEL = 8; // Word supports w:ilvl 0-8
 

@@ -85,8 +85,8 @@ a **decimal** list in the other.
 | Space **before** the first block below a heading | 0 |
 | Space before / after every subsequent paragraph | 12 pt / 10 pt (`240` / `200`) — Word's Add Space Before/After |
 | Headings and sub-headings | bold + underlined, explicitly **not** italic and not coloured |
-| Bullet marker indent | 0.5" (`720`) |
-| Bullet text indent | 1.0" (`1440`), hanging `720`; +0.5" per nesting level |
+| Bullet marker indent | 0.5" (`720`), +0.5" per nesting level |
+| Bullet text indent | 0.125" after the marker (`w:left="900" w:hanging="180"` at level 0) |
 | Sub-bullet nesting | driven by source indentation (2 spaces, 4 spaces or a tab all work) |
 | Trust-deed / MoA clauses under *Objectives of the Trust* | italic |
 | Resolutions (`RESOLVED THAT`, `RESOLVED FURTHER THAT`) | bold, never italic |
