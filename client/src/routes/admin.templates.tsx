@@ -25,7 +25,7 @@ export function AdminTemplatesPage() {
   const organizations = organizationsQ.data?.organizations ?? [];
   const [organizationId, setOrganizationId] = useState<number | null>(null);
   const structuresQ = useMeetingStructures(organizationId);
-  const sectionsQ = useSectionTemplates(organizationId);
+  const sectionsQ = useSectionTemplates(organizationId, organizationId != null, "all");
   const structures = structuresQ.data?.structures ?? [];
   const sections = sectionsQ.data?.sections ?? [];
   const [selectedStructureId, setSelectedStructureId] = useState<number | null>(null);
@@ -216,8 +216,15 @@ function StructureEditor({
   const initialIds = structure.sections.map((section) => section.section_template_id).filter((id): id is number => id != null);
   const [sectionIds, setSectionIds] = useState<number[]>(initialIds);
   const [addSectionId, setAddSectionId] = useState<number | null>(null);
-  const byId = useMemo(() => new Map(availableSections.map((section) => [section.section_template_id, section])), [availableSections]);
+  const byId = useMemo(
+    () => new Map([...structure.sections, ...availableSections].map((section) => [section.section_template_id, section])),
+    [availableSections, structure.sections],
+  );
   const remaining = availableSections.filter((section) => section.section_template_id != null && !sectionIds.includes(section.section_template_id));
+  const isForeign = (section: SectionTemplate) =>
+    section.owner_organization_id != null && section.owner_organization_id !== structure.organization_id;
+  const localSections = remaining.filter((section) => !isForeign(section));
+  const foreignSections = remaining.filter(isForeign);
 
   function move(index: number, direction: -1 | 1) {
     const target = index + direction;
@@ -269,6 +276,11 @@ function StructureEditor({
               <div key={id} className="flex items-center gap-2 px-3 py-2">
                 <span className="w-7 text-xs text-slate-400">{index + 1}.</span>
                 <span className="flex-1 text-sm">{section?.title ?? `Section ${id}`}</span>
+                {section && isForeign(section) && (
+                  <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600">
+                    {section.owner_organization_name}
+                  </span>
+                )}
                 <button type="button" onClick={() => move(index, -1)} disabled={index === 0} className="rounded p-1 text-slate-500 hover:bg-slate-100 disabled:opacity-30"><ArrowUp className="size-4" /></button>
                 <button type="button" onClick={() => move(index, 1)} disabled={index === sectionIds.length - 1} className="rounded p-1 text-slate-500 hover:bg-slate-100 disabled:opacity-30"><ArrowDown className="size-4" /></button>
                 <button type="button" onClick={() => setSectionIds((current) => current.filter((value) => value !== id))} className="rounded p-1 text-slate-500 hover:bg-rose-50 hover:text-rose-600"><X className="size-4" /></button>
@@ -278,9 +290,24 @@ function StructureEditor({
           {sectionIds.length === 0 && <p className="px-3 py-4 text-sm text-slate-500">No sections selected.</p>}
         </div>
         <div className="mt-2 flex gap-2">
-          <select value={addSectionId ?? ""} onChange={(event) => setAddSectionId(Number(event.target.value) || null)} className="flex-1 rounded-md border border-slate-300 px-3 py-2 text-sm">
+          <select aria-label="Section template to add" value={addSectionId ?? ""} onChange={(event) => setAddSectionId(Number(event.target.value) || null)} className="min-w-0 flex-1 rounded-md border border-slate-300 px-3 py-2 text-sm">
             <option value="">— add section —</option>
-            {remaining.map((section) => <option key={section.section_template_id} value={section.section_template_id!}>{section.title}</option>)}
+            {localSections.length > 0 && (
+              <optgroup label="Current organization and shared">
+                {localSections.map((section) => (
+                  <option key={section.section_template_id} value={section.section_template_id!}>{section.title}</option>
+                ))}
+              </optgroup>
+            )}
+            {foreignSections.length > 0 && (
+              <optgroup label="Other organizations">
+                {foreignSections.map((section) => (
+                  <option key={section.section_template_id} value={section.section_template_id!}>
+                    {section.title} — {section.owner_organization_name}
+                  </option>
+                ))}
+              </optgroup>
+            )}
           </select>
           <button type="button" disabled={!addSectionId} onClick={() => { if (addSectionId) setSectionIds((current) => [...current, addSectionId]); setAddSectionId(null); }} className="rounded-md border border-slate-300 px-3 py-2 text-sm disabled:opacity-50">Add</button>
         </div>

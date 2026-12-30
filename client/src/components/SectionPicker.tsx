@@ -4,6 +4,7 @@ import {
   useCreateOrganizationSectionTemplate,
   useCreateSectionTemplate,
   useDeleteSectionTemplate,
+  useOrganizations,
   useResetOrganizationSectionTemplate,
   useSectionTemplates,
   useSharedSectionTemplates,
@@ -13,6 +14,7 @@ import {
   useUpdateSectionTemplate,
   useUpdateSharedSectionTemplate,
   type SectionTemplate,
+  type SectionTemplateSource,
 } from "../lib/api.ts";
 
 function isGenderMetadataToken(token: string): boolean {
@@ -38,11 +40,21 @@ export function SectionPicker({
   manageOnly?: boolean;
   sharedDefaults?: boolean;
 }) {
-  const organizationQ = useSectionTemplates(organizationId, !sharedDefaults);
-  const sharedQ = useSharedSectionTemplates(sharedDefaults);
+  const [sourceSelection, setSourceSelection] = useState<{
+    organizationId: number;
+    source?: SectionTemplateSource;
+  }>();
+  const canBrowseOrganizations = organizationId != null && !sharedDefaults && !manageOnly;
+  const source = canBrowseOrganizations && sourceSelection?.organizationId === organizationId
+    ? sourceSelection?.source
+    : undefined;
+  const organizationsQ = useOrganizations();
+  const organizationQ = useSectionTemplates(organizationId, open && !sharedDefaults, source);
+  const sharedQ = useSharedSectionTemplates(open && sharedDefaults);
   const q = sharedDefaults ? sharedQ : organizationQ;
   const delTemplate = useDeleteSectionTemplate();
   const [search, setSearch] = useState("");
+  const [pickError, setPickError] = useState("");
   // null = browse list; "new" = create form; SectionTemplate = edit that custom template.
   const [editing, setEditing] = useState<null | "new" | SectionTemplate>(null);
 
@@ -55,6 +67,7 @@ export function SectionPicker({
       [
         s.title,
         s.template_title,
+        s.owner_organization_name,
         s.body_text,
         s.required_sources.join(" "),
       ]
@@ -101,8 +114,28 @@ export function SectionPicker({
             </button>
           </div>
         </div>
-        <div className="px-5 py-3 border-b border-slate-100">
-          <div className="relative">
+        <div className="px-5 py-3 border-b border-slate-100 flex flex-wrap items-center gap-2">
+          {canBrowseOrganizations && (
+            <select
+              aria-label="Section template source"
+              value={source ?? ""}
+              onChange={(event) => {
+                const value = event.target.value;
+                setSourceSelection({ organizationId, source: value === "all" ? value : Number(value) || undefined });
+                setPickError("");
+              }}
+              className="max-w-full border border-slate-300 rounded-md px-3 py-2 text-sm"
+            >
+              <option value="">Current organization + shared</option>
+              <option value="all">All organizations</option>
+              {organizationsQ.data?.organizations
+                .filter((organization) => organization.id !== organizationId)
+                .map((organization) => (
+                  <option key={organization.id} value={organization.id}>{organization.name}</option>
+                ))}
+            </select>
+          )}
+          <div className="relative flex-1 min-w-52">
             <Search className="size-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
             <input
               autoFocus
@@ -114,6 +147,7 @@ export function SectionPicker({
           </div>
         </div>
         <div className="flex-1 overflow-auto px-5 py-3 space-y-2">
+          {pickError && <p role="alert" className="text-sm text-rose-600">{pickError}</p>}
           {q.isLoading && <p className="text-sm text-slate-500">Loading templates…</p>}
           {q.error && (
             <p className="text-sm text-rose-600">
@@ -126,6 +160,7 @@ export function SectionPicker({
           {filtered.map((s) => {
             const alreadyAdded = excludeSet.has(s.key);
             const busy = busyKey === s.key;
+            const foreign = s.owner_organization_id != null && s.owner_organization_id !== organizationId;
             return (
               <div
                 key={`${s.template_slug}:${s.key}`}
@@ -136,7 +171,7 @@ export function SectionPicker({
                     <div className="flex items-center gap-2 flex-wrap">
                       <h3 className="font-medium text-slate-900">{s.title}</h3>
                       <span className="text-[10px] uppercase tracking-wider rounded-full bg-slate-100 text-slate-600 px-2 py-0.5">
-                        {s.template_title}
+                        {foreign ? s.owner_organization_name : s.template_title}
                       </span>
                     </div>
                     {s.required_sources.length > 0 && (
@@ -167,7 +202,7 @@ export function SectionPicker({
                         <Pencil className="size-3.5" />
                       </button>
                     )}
-                    {s.custom_id != null && (
+                    {s.can_edit !== false && s.custom_id != null && (
                       <button
                         onClick={() => {
                           if (confirm(`Delete saved template "${s.title}"?`)) {
@@ -182,8 +217,15 @@ export function SectionPicker({
                     )}
                     {!manageOnly && onPick && (
                       <button
-                        onClick={() => onPick(s)}
-                        disabled={alreadyAdded || busy}
+                        onClick={async () => {
+                          setPickError("");
+                          try {
+                            await onPick(s);
+                          } catch (error) {
+                            setPickError((error as Error).message);
+                          }
+                        }}
+                        disabled={alreadyAdded || Boolean(busyKey)}
                         className="flex items-center gap-1 bg-brand-600 hover:bg-brand-700 text-white rounded-md px-3 py-1.5 text-xs font-medium disabled:opacity-50"
                       >
                         <Plus className="size-3.5" />

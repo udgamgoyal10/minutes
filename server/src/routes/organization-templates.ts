@@ -94,7 +94,14 @@ r.get("/organizations/:id/section-templates", (c) => {
   const user = c.get("user");
   const organizationId = Number(c.req.param("id"));
   if (!organizationExists(organizationId)) return c.json({ error: "organization not found" }, 404);
-  return c.json({ sections: listOrganizationSections(organizationId, user.id) });
+  const requestedSource = c.req.query("source");
+  const source = requestedSource === "all" || requestedSource == null
+    ? requestedSource
+    : Number(requestedSource);
+  if (typeof source === "number" && (!Number.isSafeInteger(source) || !organizationExists(source))) {
+    return c.json({ error: "source organization not found" }, 404);
+  }
+  return c.json({ sections: listOrganizationSections(organizationId, user.id, source) });
 });
 
 r.post("/organizations/:id/section-templates", async (c) => {
@@ -125,6 +132,7 @@ r.put("/organizations/:id/section-templates/:sectionTemplateId", async (c) => {
   if (!requireAdmin(user.role)) return c.json({ error: "forbidden" }, 403);
   const organizationId = Number(c.req.param("id"));
   const sectionTemplateId = Number(c.req.param("sectionTemplateId"));
+  if (!organizationExists(organizationId)) return c.json({ error: "organization not found" }, 404);
   const body = (await c.req.json().catch(() => ({}))) as Partial<{
     title: string;
     body_text: string;
@@ -151,11 +159,9 @@ r.delete("/organizations/:id/section-templates/:sectionTemplateId/override", (c)
   if (!requireAdmin(user.role)) return c.json({ error: "forbidden" }, 403);
   const organizationId = Number(c.req.param("id"));
   const sectionTemplateId = Number(c.req.param("sectionTemplateId"));
-  resetOrganizationOverride(organizationId, sectionTemplateId);
-  const section =
-    listOrganizationSections(organizationId, user.id).find(
-      (item) => item.section_template_id === sectionTemplateId,
-    ) ?? null;
+  if (!organizationExists(organizationId)) return c.json({ error: "organization not found" }, 404);
+  const section = resetOrganizationOverride(organizationId, sectionTemplateId, user.id);
+  if (!section) return c.json({ error: "section template not found" }, 404);
   return c.json({ section });
 });
 

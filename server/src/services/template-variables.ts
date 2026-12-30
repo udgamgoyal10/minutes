@@ -62,6 +62,20 @@ export const ADDITIONAL_TEMPLATE_VARIABLES = [
   "Medical Superintendent Subject Pronoun",
   "Medical Superintendent Object Pronoun",
   "Medical Superintendent Possessive Pronoun",
+  "Office Type",
+  "Office Address",
+  "Previous Financial Year End",
+  "Daan Peti Deposit Dates",
+  "Hospital Chief Administrator",
+  "Medical Superintendent",
+  "Hospital Daan Peti Opener 1",
+  "Hospital Daan Peti Opener 2",
+  "Hospital Daan Peti Opener 3",
+  "Hospital Daan Peti Deposit Date",
+  "Barsana Medicine Donation Date",
+  "Medical Donation Date",
+  "Completed Distribution Date",
+  "Upcoming Distribution Date",
 ] as const;
 
 // Explicit per-section variable additions keyed by normalized section title.
@@ -84,6 +98,12 @@ export const SIMPLE_DATE_TOKENS = new Set([
   "date-of-janmashtami",
   "date-of-annual-general-body-meeting",
   "date-of-adoption-of-annual-foreign-accounts",
+  "previous-financial-year-end",
+  "hospital-daan-peti-deposit-date",
+  "barsana-medicine-donation-date",
+  "medical-donation-date",
+  "completed-distribution-date",
+  "upcoming-distribution-date",
 ]);
 
 // Variables that the user fills in as a single date; the day/month/year
