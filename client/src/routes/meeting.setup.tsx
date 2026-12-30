@@ -376,6 +376,7 @@ export function SetupPage() {
           try {
             await createSection.mutateAsync({
               title: s.title,
+              section_template_id: s.section_template_id ?? undefined,
               template_body_text: s.body_text,
               content_md: s.body_text,
               required_sources: s.required_sources,

@@ -402,6 +402,7 @@ export function useCreateSection(meetingId: number) {
   return useMutation({
     mutationFn: (vars: {
       title: string;
+      section_template_id?: number;
       mode?: "template" | "ai";
       content_md?: string;
       template_body_text?: string;
@@ -434,6 +435,7 @@ export type SectionTemplate = {
   can_edit?: boolean;
   organization_id?: number;
   owner_organization_id?: number | null;
+  owner_organization_name?: string | null;
   is_overridden?: boolean;
   is_shared?: boolean;
   shared_title?: string;
@@ -456,13 +458,19 @@ export type MeetingStructure = {
   sections: SectionTemplate[];
 };
 
-export function useSectionTemplates(organizationId?: number | null, enabled = true) {
+export type SectionTemplateSource = "all" | number;
+
+export function useSectionTemplates(
+  organizationId?: number | null,
+  enabled = true,
+  source?: SectionTemplateSource,
+) {
   return useQuery({
-    queryKey: ["section-templates", organizationId ?? "legacy"],
+    queryKey: ["section-templates", organizationId ?? "legacy", source ?? "local"],
     queryFn: () =>
       organizationId
         ? apiFetch<{ sections: SectionTemplate[] }>(
-            `/api/organizations/${organizationId}/section-templates`,
+            `/api/organizations/${organizationId}/section-templates${source == null ? "" : `?source=${source}`}`,
           )
         : apiFetch<{ sections: SectionTemplate[] }>(`/api/section-templates`),
     enabled,
@@ -578,8 +586,7 @@ export function useCreateOrganizationSectionTemplate() {
           body: JSON.stringify(vars),
         },
       ),
-    onSuccess: (data) =>
-      qc.invalidateQueries({ queryKey: ["section-templates", data.section.organization_id] }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["section-templates"] }),
   });
 }
 
@@ -598,8 +605,10 @@ export function useUpdateOrganizationSectionTemplate() {
         `/api/organizations/${vars.organizationId}/section-templates/${vars.sectionTemplateId}`,
         { method: "PUT", body: JSON.stringify(vars) },
       ),
-    onSuccess: (data) =>
-      qc.invalidateQueries({ queryKey: ["section-templates", data.section.organization_id] }),
+    onSuccess: () => Promise.all([
+      qc.invalidateQueries({ queryKey: ["section-templates"] }),
+      qc.invalidateQueries({ queryKey: ["meeting-structures"] }),
+    ]),
   });
 }
 
@@ -611,8 +620,10 @@ export function useResetOrganizationSectionTemplate() {
         `/api/organizations/${vars.organizationId}/section-templates/${vars.sectionTemplateId}/override`,
         { method: "DELETE" },
       ),
-    onSuccess: (data) =>
-      qc.invalidateQueries({ queryKey: ["section-templates", data.section.organization_id] }),
+    onSuccess: () => Promise.all([
+      qc.invalidateQueries({ queryKey: ["section-templates"] }),
+      qc.invalidateQueries({ queryKey: ["meeting-structures"] }),
+    ]),
   });
 }
 

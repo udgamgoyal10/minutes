@@ -15,6 +15,7 @@ export type ResolvedSectionTemplate = {
   template_title: string;
   organization_id: number;
   owner_organization_id: number | null;
+  owner_organization_name: string | null;
   is_overridden: boolean;
   is_shared: boolean;
   shared_title: string;
@@ -31,6 +32,7 @@ type DefinitionRow = {
   id: number;
   key: string;
   owner_organization_id: number | null;
+  owner_organization_name: string | null;
   title: string;
   body_text: string;
   required_sources_json: string;
@@ -95,16 +97,30 @@ function parseArray(raw: string | null): string[] {
   }
 }
 
-function definitionRows(organizationId: number): DefinitionRow[] {
+const definitionSelect = `SELECT d.id, d.key, d.owner_organization_id,
+  o.name AS owner_organization_name, d.title, d.body_text,
+  d.required_sources_json, d.required_variables_json, d.origin_template_id
+  FROM section_template_definitions d
+  LEFT JOIN organizations o ON o.id = d.owner_organization_id`;
+
+export type SectionTemplateSource = "all" | number;
+
+function definitionRows(organizationId: number, source?: SectionTemplateSource): DefinitionRow[] {
+  if (source === "all") return db.query<DefinitionRow, []>(definitionSelect).all();
+  const filter = source == null ? "d.owner_organization_id IS NULL OR " : "";
   return db
     .query<DefinitionRow, [number]>(
-      `SELECT id, key, owner_organization_id, title, body_text,
-            required_sources_json, required_variables_json, origin_template_id
-     FROM section_template_definitions
-     WHERE owner_organization_id IS NULL OR owner_organization_id = ?
-     ORDER BY title COLLATE NOCASE, id`,
+      `${definitionSelect} WHERE ${filter}d.owner_organization_id = ?`,
     )
-    .all(organizationId);
+    .all(source ?? organizationId);
+}
+
+function definitionById(id: number): DefinitionRow | null {
+  return db.query<DefinitionRow, [number]>(`${definitionSelect} WHERE d.id = ?`).get(id);
+}
+
+function isForeign(organizationId: number, definition: DefinitionRow): boolean {
+  return definition.owner_organization_id != null && definition.owner_organization_id !== organizationId;
 }
 
 function overrideMap(organizationId: number): Map<number, OverrideRow> {
@@ -170,6 +186,7 @@ function toResolved(
           : "Organization section",
     organization_id: organizationId,
     owner_organization_id: definition.owner_organization_id,
+    owner_organization_name: definition.owner_organization_name,
     is_overridden: Boolean(override),
     is_shared: definition.owner_organization_id == null,
     shared_title: definition.title,
@@ -179,18 +196,14 @@ function toResolved(
     custom_id: custom?.id,
     owner_user_id: custom?.user_id,
     owner_email: custom?.owner_email ?? null,
-    can_edit: true,
+    can_edit: !isForeign(organizationId, definition),
   };
 }
 
 export function listSharedSections(): ResolvedSectionTemplate[] {
   return db
     .query<DefinitionRow, []>(
-      `SELECT id, key, owner_organization_id, title, body_text,
-            required_sources_json, required_variables_json, origin_template_id
-     FROM section_template_definitions
-     WHERE owner_organization_id IS NULL
-     ORDER BY title COLLATE NOCASE, id`,
+      `${definitionSelect} WHERE d.owner_organization_id IS NULL ORDER BY d.title COLLATE NOCASE, d.id`,
     )
     .all()
     .map((definition) => toResolved(0, definition, undefined, undefined));
@@ -228,17 +241,25 @@ export function updateSharedSection(input: {
 export function listOrganizationSections(
   organizationId: number,
   userId?: number,
+  source?: SectionTemplateSource,
 ): ResolvedSectionTemplate[] {
-  const overrides = overrideMap(organizationId);
-  const customs = userCustomMap(userId);
-  const sections = definitionRows(organizationId).map((definition) =>
-    toResolved(
+  const includePersonal = typeof source !== "number";
+  const customs = userCustomMap(includePersonal ? userId : undefined);
+  const overridesByOrganization = new Map<number, Map<number, OverrideRow>>();
+  const sections = definitionRows(organizationId, source).map((definition) => {
+    const sourceId = definition.owner_organization_id ?? organizationId;
+    let overrides = overridesByOrganization.get(sourceId);
+    if (!overrides) {
+      overrides = overrideMap(sourceId);
+      overridesByOrganization.set(sourceId, overrides);
+    }
+    return toResolved(
       organizationId,
       definition,
       overrides.get(definition.id),
-      customs.get(definition.key),
-    ),
-  );
+      isForeign(organizationId, definition) ? undefined : customs.get(definition.key),
+    );
+  });
   const known = new Set(sections.map((section) => section.key));
   for (const custom of customs.values()) {
     if (known.has(custom.key)) continue;
@@ -255,6 +276,7 @@ export function listOrganizationSections(
       template_title: "My templates",
       organization_id: organizationId,
       owner_organization_id: organizationId,
+      owner_organization_name: null,
       is_overridden: false,
       is_shared: false,
       shared_title: custom.title,
@@ -267,7 +289,9 @@ export function listOrganizationSections(
       can_edit: true,
     });
   }
-  return sections.sort((a, b) => a.title.localeCompare(b.title));
+  return sections.sort((a, b) =>
+    a.title.localeCompare(b.title) || (a.section_template_id ?? 0) - (b.section_template_id ?? 0),
+  );
 }
 
 export function resolveOrganizationSection(
@@ -275,20 +299,13 @@ export function resolveOrganizationSection(
   sectionTemplateId: number,
   userId?: number,
 ): ResolvedSectionTemplate | null {
-  const definition = db
-    .query<DefinitionRow, [number, number]>(
-      `SELECT id, key, owner_organization_id, title, body_text,
-            required_sources_json, required_variables_json, origin_template_id
-     FROM section_template_definitions
-     WHERE id = ? AND (owner_organization_id IS NULL OR owner_organization_id = ?)`,
-    )
-    .get(sectionTemplateId, organizationId);
+  const definition = definitionById(sectionTemplateId);
   if (!definition) return null;
   return toResolved(
     organizationId,
     definition,
-    overrideMap(organizationId).get(definition.id),
-    userCustomMap(userId).get(definition.key),
+    overrideMap(definition.owner_organization_id ?? organizationId).get(definition.id),
+    isForeign(organizationId, definition) ? undefined : userCustomMap(userId).get(definition.key),
   );
 }
 
@@ -355,8 +372,8 @@ export function upsertOrganizationOverride(input: {
   requiredVariables?: string[];
   userId: number;
 }): ResolvedSectionTemplate | null {
-  const definition = resolveOrganizationSection(input.organizationId, input.sectionTemplateId);
-  if (!definition) return null;
+  const definition = definitionById(input.sectionTemplateId);
+  if (!definition || isForeign(input.organizationId, definition)) return null;
   db.run(
     `INSERT INTO organization_section_overrides
        (organization_id, section_template_id, title, body_text, required_sources_json, required_variables_json, updated_by, updated_at)
@@ -386,12 +403,15 @@ export function upsertOrganizationOverride(input: {
 export function resetOrganizationOverride(
   organizationId: number,
   sectionTemplateId: number,
-): boolean {
-  const result = db.run(
+  userId?: number,
+): ResolvedSectionTemplate | null {
+  const definition = definitionById(sectionTemplateId);
+  if (!definition || isForeign(organizationId, definition)) return null;
+  db.run(
     "DELETE FROM organization_section_overrides WHERE organization_id = ? AND section_template_id = ?",
     [organizationId, sectionTemplateId],
   );
-  return result.changes > 0;
+  return resolveOrganizationSection(organizationId, sectionTemplateId, userId);
 }
 
 function uniqueSectionKey(organizationId: number, title: string): string {
@@ -469,13 +489,12 @@ function uniqueStructureSlug(organizationId: number, name: string): string {
 
 function replaceStructureSections(
   structureId: number,
-  organizationId: number,
   sectionTemplateIds: number[],
 ): void {
   const uniqueIds = [...new Set(sectionTemplateIds)];
   for (const id of uniqueIds) {
-    if (!resolveOrganizationSection(organizationId, id))
-      throw new Error(`Section template ${id} is not available to this organization`);
+    if (!Number.isSafeInteger(id) || !definitionById(id))
+      throw new Error(`Section template ${id} not found`);
   }
   const insert = db.prepare(
     "INSERT INTO meeting_structure_sections (meeting_structure_id, section_template_id, ordinal) VALUES (?, ?, ?)",
@@ -535,7 +554,7 @@ export function createMeetingStructure(input: {
       .map((section) => section.section_template_id)
       .filter((value): value is number => value != null) ??
     [];
-  replaceStructureSections(id, input.organizationId, sectionIds);
+  replaceStructureSections(id, sectionIds);
   return getMeetingStructure(id)!;
 }
 
@@ -588,7 +607,7 @@ export function updateMeetingStructure(input: {
       ],
     );
     if (input.sectionTemplateIds)
-      replaceStructureSections(input.id, existing.organization_id, input.sectionTemplateIds);
+      replaceStructureSections(input.id, input.sectionTemplateIds);
   });
   transaction();
   return getMeetingStructure(input.id);

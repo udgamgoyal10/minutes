@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { db } from "../config/db.ts";
 import { isAdminRole, requireAuth } from "../middleware/auth.ts";
 import { generate, type ProviderId } from "../services/ai/index.ts";
+import { resolveOrganizationSection } from "../services/organization-templates.ts";
 import { buildPrompt, type PromptContext } from "../services/prompts/index.ts";
 import { inferRequiredSources } from "../services/source-recommendations.ts";
 import type { ParsedSection, ParsedTemplate } from "../services/template-parser.ts";
@@ -66,6 +67,7 @@ type MeetingCtxRow = {
   ai_model: string | null;
   parsed_json: string;
   org_name: string;
+  organization_id: number;
 };
 
 type SectionPromptOverrideRow = {
@@ -77,7 +79,7 @@ function loadMeetingCtx(meetingId: number, user: { id: number; role: string }): 
     return db.query<MeetingCtxRow, [number]>(
       `SELECT m.id, m.template_id, m.user_id, m.variables_json, m.meeting_date,
               m.previous_meeting_date, m.label, m.ai_provider, m.ai_model,
-              t.parsed_json, o.name AS org_name
+              t.parsed_json, o.name AS org_name, o.id AS organization_id
        FROM meetings m
        JOIN meeting_templates t ON t.id = m.template_id
        JOIN organizations o ON o.id = COALESCE(m.organization_id, t.organization_id)
@@ -87,7 +89,7 @@ function loadMeetingCtx(meetingId: number, user: { id: number; role: string }): 
   return db.query<MeetingCtxRow, [number, number]>(
     `SELECT m.id, m.template_id, m.user_id, m.variables_json, m.meeting_date,
             m.previous_meeting_date, m.label, m.ai_provider, m.ai_model,
-            t.parsed_json, o.name AS org_name
+            t.parsed_json, o.name AS org_name, o.id AS organization_id
      FROM meetings m
      JOIN meeting_templates t ON t.id = m.template_id
      JOIN organizations o ON o.id = COALESCE(m.organization_id, t.organization_id)
@@ -226,25 +228,37 @@ r.post("/meetings/:id/sections", async (c) => {
   if (!m) return c.json({ error: "not found" }, 404);
   const body = await c.req.json().catch(() => ({})) as Partial<{
     title: string;
+    section_template_id: number;
     mode: "template" | "ai";
     content_md: string;
     template_body_text: string;
     required_sources: string[];
     required_variables: string[];
   }>;
-  const title = body.title?.trim();
+  const templateId = body.section_template_id;
+  if (templateId != null && !Number.isSafeInteger(templateId)) {
+    return c.json({ error: "valid section_template_id required" }, 400);
+  }
+  const template = templateId == null ? null : resolveOrganizationSection(m.organization_id, templateId, user.id);
+  if (templateId != null && !template) return c.json({ error: "section template not found" }, 404);
+  const title = template?.title ?? body.title?.trim();
   if (!title) return c.json({ error: "title required" }, 400);
+  if (template && db.query<{ id: number }, [number, string]>(
+    "SELECT id FROM section_drafts WHERE meeting_id = ? AND section_key = ?",
+  ).get(id, template.key)) {
+    return c.json({ error: "section template already added" }, 409);
+  }
 
   const max = db.query<{ ordinal: number }, [number]>(
     "SELECT COALESCE(MAX(ordinal), 0) AS ordinal FROM section_drafts WHERE meeting_id = ?",
   ).get(id)?.ordinal ?? 0;
-  const key = uniqueSectionKey(id, title);
-  const templateBody = body.template_body_text ?? body.content_md ?? "";
-  const contentMd = body.content_md ?? templateBody;
-  const required = body.required_sources ?? inferRequiredSources(title, contentMd);
-  const requiredVars = Array.isArray(body.required_variables)
+  const key = template?.key ?? uniqueSectionKey(id, title);
+  const templateBody = template?.body_text ?? body.template_body_text ?? body.content_md ?? "";
+  const contentMd = template ? templateBody : body.content_md ?? templateBody;
+  const required = template?.required_sources ?? body.required_sources ?? inferRequiredSources(title, contentMd);
+  const requiredVars = template?.required_variables ?? (Array.isArray(body.required_variables)
     ? body.required_variables.filter((x): x is string => typeof x === "string")
-    : inferRequiredVariables(templateBody, title);
+    : inferRequiredVariables(templateBody, title));
   const res = db.run(
     `INSERT INTO section_drafts
        (meeting_id, section_key, ordinal, title, content_md, template_body_text, status, mode, required_sources_json, required_variables_json)
