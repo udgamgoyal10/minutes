@@ -17,6 +17,12 @@ import {
   SSD_ORGANIZATION,
   SSD_SECTIONS,
 } from "../services/ssd-template-catalog.ts";
+import {
+  buildRmParsedTemplate,
+  RM_MEETING_TEMPLATES,
+  RM_ORGANIZATION,
+  RM_SECTIONS,
+} from "../services/rm-template-catalog.ts";
 import { existsSync } from "node:fs";
 import { basename, resolve } from "node:path";
 
@@ -1798,6 +1804,98 @@ const migrations: Migration[] = [
         template.sectionKeys.forEach((key, index) => {
           const sectionId = sectionIds.get(key);
           if (!sectionId) throw new Error(`SSD meeting structure section missing: ${key}`);
+          insertStructureSection.run(structure.id, sectionId, index + 1);
+        });
+      }
+    },
+  },
+  {
+    id: 34,
+    name: "rangeeli_mahal_templates",
+    transactional: true,
+    up: () => {
+      const insertOrganization = db.query<{ id: number }, [string, string]>(
+        "INSERT INTO organizations (slug, name) VALUES (?, ?) RETURNING id",
+      );
+      const organization = insertOrganization.get(RM_ORGANIZATION.slug, RM_ORGANIZATION.name);
+      if (!organization) throw new Error("Unable to register RM organization");
+
+      const insertTemplate = db.query<{ id: number }, [number, string, string, string, string]>(
+        `INSERT INTO meeting_templates (organization_id, slug, title, docx_path, parsed_json)
+         VALUES (?, ?, ?, ?, ?) RETURNING id`,
+      );
+      const templateIds = new Map<string, number>();
+      for (const template of RM_MEETING_TEMPLATES) {
+        const docxPath = resolve(process.cwd(), "templates", RM_ORGANIZATION.slug, template.document);
+        if (!existsSync(docxPath)) throw new Error(`RM document layout missing: ${docxPath}`);
+        const row = insertTemplate.get(
+          organization.id,
+          template.slug,
+          template.title,
+          docxPath,
+          JSON.stringify(buildRmParsedTemplate(template)),
+        );
+        if (!row) throw new Error(`Unable to register RM meeting template: ${template.slug}`);
+        templateIds.set(template.slug, row.id);
+      }
+
+      const insertSection = db.query<
+        { id: number },
+        [string, number, string, string, string, string, number]
+      >(
+        `INSERT INTO section_template_definitions
+           (key, owner_organization_id, title, body_text, required_sources_json, required_variables_json, origin_template_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+      );
+      const sectionIds = new Map<string, number>();
+      for (const section of RM_SECTIONS) {
+        const origin = RM_MEETING_TEMPLATES.find((template) =>
+          template.sectionKeys.includes(section.key),
+        );
+        const originId = origin && templateIds.get(origin.slug);
+        if (!originId) throw new Error(`RM section has no origin template: ${section.key}`);
+        const row = insertSection.get(
+          section.key,
+          organization.id,
+          section.title,
+          section.bodyText,
+          JSON.stringify(
+            section.requiredSources ?? inferRequiredSources(section.title, section.bodyText),
+          ),
+          JSON.stringify(inferRequiredVariables(section.bodyText, section.title)),
+          originId,
+        );
+        if (!row) throw new Error(`Unable to register RM section template: ${section.key}`);
+        sectionIds.set(section.key, row.id);
+      }
+
+      const insertStructure = db.query<
+        { id: number },
+        [number, number, string, string, string, number, number]
+      >(
+        `INSERT INTO meeting_structures
+           (organization_id, base_template_id, slug, name, description, is_default, is_annual)
+         VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+      );
+      const insertStructureSection = db.prepare(
+        "INSERT INTO meeting_structure_sections (meeting_structure_id, section_template_id, ordinal) VALUES (?, ?, ?)",
+      );
+      for (const template of RM_MEETING_TEMPLATES) {
+        const templateId = templateIds.get(template.slug);
+        if (!templateId) throw new Error(`RM meeting template missing: ${template.slug}`);
+        const structure = insertStructure.get(
+          organization.id,
+          templateId,
+          template.slug,
+          template.title,
+          template.description,
+          template.slug === "first-meeting" ? 1 : 0,
+          template.isAnnual ? 1 : 0,
+        );
+        if (!structure) throw new Error(`Unable to register RM meeting structure: ${template.slug}`);
+        template.sectionKeys.forEach((key, index) => {
+          const sectionId = sectionIds.get(key);
+          if (!sectionId) throw new Error(`RM meeting structure section missing: ${key}`);
           insertStructureSection.run(structure.id, sectionId, index + 1);
         });
       }
