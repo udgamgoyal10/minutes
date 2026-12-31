@@ -168,3 +168,48 @@ test("adds a foreign section to a flexible draft by template ID without changing
   expect((await request(path, "POST", { section_template_id: foreignId })).status).toBe(409);
   expect(resolveSection(source, foreignId)?.title).toBe("Source title");
 });
+
+test("provisions all Rangeeli Mahal formats and lets its flexible draft use SSD sections", async () => {
+  const organization = db.query<{ id: number; name: string }, [string]>(
+    "SELECT id, name FROM organizations WHERE slug = ?",
+  );
+  const rm = organization.get("rm")!;
+  const ssd = organization.get("ssd")!;
+  expect(rm.name).toBe("Jagadguru Kripalu Parishat - Rangeeli Mahal");
+  const { structures } = await (await request(`/meeting-structures?organization_id=${rm.id}`)).json() as {
+    structures: Array<{ id: number; name: string; slug: string }>;
+  };
+  const expected = [
+    ["First Meeting", 17, true, false],
+    ["Approval of Accounts Meeting", 9, false, false],
+    ["Adoption of Accounts Meeting", 8, false, true],
+    ["Flexible Meeting", 6, false, false],
+  ] as const;
+  expect(structures).toHaveLength(expected.length);
+  for (const [name, count, isDefault, isAnnual] of expected) {
+    const summary = structures.find((structure) => structure.name === name)!;
+    const { structure } = await (await request(`/meeting-structures/${summary.id}`)).json();
+    expect(structure).toMatchObject({ is_default: isDefault, is_annual: isAnnual });
+    expect(structure.sections).toHaveLength(count);
+  }
+
+  const catalog = `/organizations/${rm.id}/section-templates`;
+  const { sections: local } = await (await request(`${catalog}?source=${rm.id}`)).json();
+  expect(local).toHaveLength(31);
+  const { sections: foreign } = await (await request(`${catalog}?source=${ssd.id}`)).json();
+  const section = foreign.find((item: { key: string }) => item.key === "ssd_garden-maintenance");
+  expect(section).toMatchObject({ owner_organization_id: ssd.id, can_edit: false });
+
+  const flexible = structures.find((structure) => structure.slug === "flexible-meeting")!;
+  const creation = await request("/meetings", "POST", { structure_id: flexible.id });
+  expect(creation.status).toBe(201);
+  const { meeting } = await creation.json();
+  const added = await request(`/meetings/${meeting.id}/sections`, "POST", {
+    section_template_id: section.section_template_id,
+  });
+  expect(added.status).toBe(201);
+  expect((await added.json()).section).toMatchObject({
+    section_key: section.key,
+    content_md: section.body_text,
+  });
+});
