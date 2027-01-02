@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   clearPersistedAuth,
   getAccessTokenFromStorage,
+  getAuthGeneration,
   getRefreshTokenFromStorage,
   isAuthInactive,
   persistTokens,
@@ -130,10 +131,11 @@ export type VariableValuesResponse = {
 // ---- Fetch wrapper ----
 
 async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const generation = getAuthGeneration();
   const res = await fetchWithAuth(path, init);
   if (!res.ok) {
     const err = (await res.json().catch(() => ({}))) as { error?: string };
-    if (res.status === 401) {
+    if (res.status === 401 && generation === getAuthGeneration()) {
       clearPersistedAuth();
       if (window.location.pathname !== "/login") window.location.assign("/login");
     }
@@ -143,9 +145,10 @@ async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 async function apiBlob(path: string, init: RequestInit = {}): Promise<Blob> {
+  const generation = getAuthGeneration();
   const res = await fetchWithAuth(path, init);
   if (!res.ok) {
-    if (res.status === 401) {
+    if (res.status === 401 && generation === getAuthGeneration()) {
       clearPersistedAuth();
       if (window.location.pathname !== "/login") window.location.assign("/login");
     }
@@ -159,6 +162,7 @@ async function fetchWithAuth(
   init: RequestInit = {},
   didRefresh = false,
 ): Promise<Response> {
+  const generation = getAuthGeneration();
   if (isAuthInactive()) {
     clearPersistedAuth();
     if (window.location.pathname !== "/login") window.location.assign("/login");
@@ -171,13 +175,14 @@ async function fetchWithAuth(
     if (!headers.has("content-type")) headers.set("content-type", "application/json");
   }
   const res = await fetch(path, { ...init, headers });
-  if (res.status !== 401 || didRefresh) return res;
+  if (res.status !== 401 || didRefresh || generation !== getAuthGeneration()) return res;
   const refreshed = await refreshAccessToken();
-  if (!refreshed) return res;
+  if (!refreshed || generation !== getAuthGeneration()) return res;
   return fetchWithAuth(path, init, true);
 }
 
 async function refreshAccessToken(): Promise<boolean> {
+  const generation = getAuthGeneration();
   const refreshToken = getRefreshTokenFromStorage();
   if (!refreshToken || isAuthInactive()) return false;
   const res = await fetch("/api/auth/refresh", {
@@ -190,7 +195,7 @@ async function refreshAccessToken(): Promise<boolean> {
     access_token?: string;
     refresh_token?: string;
   };
-  if (!data.access_token) return false;
+  if (!data.access_token || generation !== getAuthGeneration()) return false;
   persistTokens(data.access_token, data.refresh_token);
   return true;
 }

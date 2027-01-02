@@ -1,7 +1,7 @@
 FROM oven/bun:1-debian AS deps
 WORKDIR /app
-COPY package.json bun.lockb* ./
-RUN bun install --frozen-lockfile || bun install
+COPY package.json bun.lock* ./
+RUN bun install --frozen-lockfile
 
 FROM oven/bun:1-debian AS runtime
 WORKDIR /app

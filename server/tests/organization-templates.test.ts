@@ -38,6 +38,7 @@ beforeAll(async () => {
   app.route("/", (await import("../src/routes/organization-templates.ts")).default);
   app.route("/", (await import("../src/routes/meetings.ts")).default);
   app.route("/", (await import("../src/routes/sections.ts")).default);
+  app.route("/", (await import("../src/routes/sources.ts")).default);
 
   const insertOrg = db.prepare("INSERT INTO organizations (slug, name) VALUES (?, ?)");
   current = Number(insertOrg.run("recipient", "Recipient").lastInsertRowid);
@@ -80,6 +81,46 @@ beforeAll(async () => {
 afterAll(() => {
   db?.close();
   rmSync(testDir, { recursive: true, force: true });
+});
+
+test("source responses omit storage paths while retaining source metadata", async () => {
+  const creation = await request("/meetings", "POST", { structure_id: structureId });
+  expect(creation.status).toBe(201);
+  const { meeting } = await creation.json();
+  const path = `/meetings/${meeting.id}/sources`;
+  expect(await (await request(path)).json()).toEqual({ sources: [] });
+  expect((await request("/meetings/-1/sources")).status).toBe(404);
+
+  const uploadDir = env.uploadDir;
+  env.uploadDir = join(testDir, "uploads");
+  try {
+    const form = new FormData();
+    form.set("section_key", "notes");
+    form.set("text", "pasted notes");
+    form.append("files", new File(["file notes"], "notes.txt", { type: "text/plain" }));
+    const upload = await app.request(path, {
+      method: "POST",
+      headers: { Authorization: headers.Authorization! },
+      body: form,
+    });
+    expect(upload.status).toBe(201);
+    const { sources } = await upload.json();
+    expect(sources).toHaveLength(2);
+    expect(sources[0]).toMatchObject({ kind: "text", extracted_text: "pasted notes" });
+    expect(sources[1]).toMatchObject({ original_name: "notes.txt", extracted_text: "file notes" });
+    expect(db.query("SELECT stored_path FROM sources WHERE id = ?").get(sources[1].id)).toEqual({
+      stored_path: expect.stringContaining(env.uploadDir),
+    });
+    for (const source of sources) expect(source).not.toHaveProperty("stored_path");
+    for (const suffix of ["", "?section_key=notes"]) {
+      const list = await (await request(path + suffix)).json();
+      expect(list.sources).toEqual(
+        sources.map((source: object) => ({ ...source, owner_email: "catalog-test@example.com" })),
+      );
+    }
+  } finally {
+    env.uploadDir = uploadDir;
+  }
 });
 
 test("lists local and shared by default, with all and specific sources available", async () => {

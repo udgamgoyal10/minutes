@@ -11,7 +11,7 @@
     "fmt": "oxfmt src"
   },
   "dependencies": {
-    "hono": "^4.7.0",
+    "hono": "^4.13.28",
     "jszip": "^3.10.1",
     "otpauth": "^9.5.1",
     "qrcode": "^1.5.4",
