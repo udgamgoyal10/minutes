@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 
 export type AuthUser = { id: number; email: string; role: string };
 export type LoginResult =
@@ -22,6 +23,7 @@ const INACTIVITY_TIMEOUT_MS = 60 * 60 * 1000;
 const ACTIVITY_EVENTS = ["pointerdown", "keydown", "mousemove", "scroll", "touchstart"] as const;
 
 const AuthContext = createContext<AuthState | null>(null);
+let authGeneration = 0;
 
 type PersistedAuth = { user: AuthUser; accessToken: string; refreshToken: string; lastActivityAt?: number };
 type Persisted = PersistedAuth | null;
@@ -37,12 +39,13 @@ function loadPersisted(): Persisted {
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
+  const queryClient = useQueryClient();
   const [state, setState] = useState<Persisted>(() => loadPersisted());
-
-  useEffect(() => {
-    if (state) localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    else localStorage.removeItem(STORAGE_KEY);
-  }, [state]);
+  const logout = useCallback(() => {
+    clearPersistedAuth();
+    queryClient.clear();
+    setState(null);
+  }, [queryClient]);
 
   useEffect(() => {
     if (!state) return;
@@ -55,7 +58,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     const timer = window.setInterval(() => {
       if (isAuthInactive()) {
-        setState(null);
+        logout();
         if (window.location.pathname !== "/login") window.location.assign("/login");
       }
     }, 60_000);
@@ -65,11 +68,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       window.clearInterval(timer);
     };
-  }, [state]);
+  }, [state, logout]);
 
   const finishLogin = useCallback((data: { user: AuthUser; access_token: string; refresh_token: string }) => {
-    setState({ user: data.user, accessToken: data.access_token, refreshToken: data.refresh_token, lastActivityAt: Date.now() });
-  }, []);
+    authGeneration++;
+    queryClient.clear();
+    const next = { user: data.user, accessToken: data.access_token, refreshToken: data.refresh_token, lastActivityAt: Date.now() };
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    setState(next);
+  }, [queryClient]);
 
   const loginWithGoogle = useCallback(async (credential: string): Promise<LoginResult> => {
     const res = await fetch("/api/auth/google", {
@@ -131,8 +138,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     finishLogin(await res.json());
   }, [finishLogin]);
 
-  const logout = useCallback(() => setState(null), []);
-
   const value = useMemo<AuthState>(
     () => ({
       user: state?.user ?? null,
@@ -187,5 +192,10 @@ export function isAuthInactive(now = Date.now()): boolean {
 }
 
 export function clearPersistedAuth(): void {
+  authGeneration++;
   localStorage.removeItem(STORAGE_KEY);
+}
+
+export function getAuthGeneration(): number {
+  return authGeneration;
 }

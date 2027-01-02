@@ -1,7 +1,7 @@
 FROM oven/bun:1-debian AS build
 WORKDIR /app
-COPY package.json bun.lockb* ./
-RUN bun install --frozen-lockfile || bun install
+COPY package.json bun.lock* ./
+RUN bun install --frozen-lockfile
 COPY . .
 ARG VITE_GOOGLE_CLIENT_ID=""
 ENV VITE_GOOGLE_CLIENT_ID=$VITE_GOOGLE_CLIENT_ID

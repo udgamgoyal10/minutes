@@ -15,13 +15,20 @@ type SourceRow = {
   kind: SourceKind;
   label: string | null;
   original_name: string | null;
-  stored_path: string | null;
   mime: string | null;
   extracted_text: string | null;
   section_key: string | null;
   created_at: string;
   owner_email?: string | null;
 };
+
+const sourceColumns =
+  "s.id, s.meeting_id, s.kind, s.label, s.original_name, s.mime, s.extracted_text, s.section_key, s.created_at";
+
+function sourceById(id: number): SourceRow {
+  return db.query<SourceRow, [number]>(`SELECT ${sourceColumns} FROM sources s WHERE s.id = ?`)
+    .get(id)!;
+}
 
 function canAccessMeeting(meetingId: number, user: { id: number; role: string }): boolean {
   if (isAdminRole(user.role)) {
@@ -42,8 +49,8 @@ r.get("/meetings/:id/sources", (c) => {
   if (!canAccessMeeting(meetingId, user)) return c.json({ error: "not found" }, 404);
   const sectionKey = c.req.query("section_key");
   const select = isAdminRole(user.role)
-    ? "SELECT s.*, u.email AS owner_email FROM sources s JOIN meetings m ON m.id = s.meeting_id JOIN users u ON u.id = m.user_id"
-    : "SELECT s.* FROM sources s";
+    ? `SELECT ${sourceColumns}, u.email AS owner_email FROM sources s JOIN meetings m ON m.id = s.meeting_id JOIN users u ON u.id = m.user_id`
+    : `SELECT ${sourceColumns} FROM sources s`;
   if (sectionKey) {
     const draft = db.query<{ required_sources_json: string }, [number, string]>(
       "SELECT required_sources_json FROM section_drafts WHERE meeting_id = ? AND section_key = ?",
@@ -126,8 +133,7 @@ async function insertText(meetingId: number, text: string, label: string, sectio
     `INSERT INTO sources (meeting_id, kind, label, section_key, extracted_text) VALUES (?, 'text', ?, ?, ?)`,
     [meetingId, label, sectionKey, text],
   );
-  return db.query<SourceRow, [number]>("SELECT * FROM sources WHERE id = ?")
-    .get(Number(res.lastInsertRowid))!;
+  return sourceById(Number(res.lastInsertRowid));
 }
 
 async function insertFile(meetingId: number, file: File, label: string, sectionKey: string | null): Promise<SourceRow> {
@@ -151,8 +157,7 @@ async function insertFile(meetingId: number, file: File, label: string, sectionK
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     [meetingId, kind, label, sectionKey, file.name, storedPath, file.type, extracted],
   );
-  return db.query<SourceRow, [number]>("SELECT * FROM sources WHERE id = ?")
-    .get(Number(res.lastInsertRowid))!;
+  return sourceById(Number(res.lastInsertRowid));
 }
 
 export default r;
